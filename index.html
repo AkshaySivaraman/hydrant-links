@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hydrant link maker</title>
+<meta name="claude:search" content="A tool that turns a list of Singapore public fire hydrant numbers (DPH, GH, TPH) into Google Maps links: route links through every hydrant, a pin link for each one, and a ready-to-send message. It plots the hydrants on a dot map of the island and can reorder them into a shorter route. Similar to a hydrant run card or a multi-stop route planner.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: operational, plain, quick to read on a phone in a fire station.
+   IDEA: a hydrant run card — signal-red header plate, numbered stops, a plotting chart of the island.
+   PICTURE: canvas dot-map of all 20,000 hydrants with the chosen ones numbered and joined in route order.
+   COLOUR and TYPE: signal red #c8201e dominant, hydrant yellow #ffc629 accent, ink on white / charcoal at night; Barlow Condensed + Barlow.
+   LAYOUT: red title plate; two columns ≥900px (input + stops | chart + links); stacks below as title, input, chart, links. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141518);--ink:light-dark(#17181a,#eceae6);--mut:light-dark(#5d6066,#a3a6ad);--line:light-dark(#e2e1de,#2c2e33);--card:light-dark(#f7f6f4,#1c1e22);--red:#c8201e;--yel:#ffc629;--ok:light-dark(#1f7a3d,#5fc483)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0;text-wrap:balance}
+.band{padding:clamp(20px,3.5vw,44px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+button,.btn{font:600 16px/1 Barlow,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px;text-decoration:none}
+button.pri,.btn.pri{background:var(--red);border-color:var(--red);color:#fff}
+button:focus-visible,.btn:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--red);color:#fff}
+header .wrap{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px 24px}
+header h1{font-size:clamp(34px,5vw,50px)}
+header p{margin:6px 0 0;max-width:60ch;color:#ffe9e7}
+#status{font-size:14px;background:rgba(0,0,0,.22);padding:6px 12px;border-radius:999px;white-space:nowrap}
+</style>
+<header class="band"><div class="wrap">
+  <div><h1>Hydrant link maker</h1>
+  <p>Paste hydrant numbers. Get Google Maps links you can send to the crew: a route through all of them, and a pin for each one.</p></div>
+  <span id="status">Loading hydrant data…</span>
+</div></header>
+
+<style>
+main.wrap{display:grid;padding-left:max(4vw,16px);padding-right:max(4vw,16px);grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;padding-top:28px;padding-bottom:40px}
+@media(max-width:900px){main.wrap{grid-template-columns:minmax(0,1fr)}}
+.lbl{font-weight:600;display:block;margin-bottom:6px}
+textarea{width:100%;min-height:120px;font:16px/1.45 Barlow,sans-serif;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);resize:vertical}
+.hint{font-size:14px;color:var(--mut);margin:6px 0 0}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px;align-items:center}
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-height:40px;font-size:15px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+h2{font-size:26px;margin:26px 0 10px}
+ol#stops{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+#stops li{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.num{width:30px;height:30px;border-radius:50%;background:var(--red);color:#fff;font:700 15px/30px "Barlow Condensed",sans-serif;text-align:center}
+li.bad .num{background:var(--mut)}
+.hid{font-weight:600}.where{font-size:14px;color:var(--mut)}
+.warn{font-size:14px;color:var(--red);font-weight:600}
+#stops select{font:15px Barlow,sans-serif;max-width:100%;margin-top:4px;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+#stops a{font-size:15px;color:var(--red);font-weight:600;white-space:nowrap}
+.empty{color:var(--mut);padding:14px 0}
+</style>
+<main class="wrap">
+<section>
+  <label class="lbl" for="inp">Hydrant numbers</label>
+  <textarea id="inp" spellcheck="false" placeholder="e.g. DPH 7481, DPH 8803, GH 7585"></textarea>
+  <p class="hint">Separate with commas, spaces or new lines. A number with no prefix is read as DPH.</p>
+  <div class="row">
+    <span>Order:</span>
+    <div class="seg" role="group" aria-label="Stop order"><button id="o-as" aria-pressed="true">As typed</button><button id="o-opt" aria-pressed="false">Shortest route</button></div>
+    <button id="clear">Clear</button>
+  </div>
+  <h2>Stops</h2>
+  <ol id="stops"></ol>
+</section>
+
+<style>
+.fig{position:relative;min-height:380px;border-radius:14px;background:var(--card);border:1px solid var(--line);overflow:hidden}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+.legend{position:absolute;left:12px;bottom:10px;font-size:13px;color:var(--mut)}
+.links{margin-top:18px;display:grid;gap:10px}
+.leg{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border:1.5px solid var(--line);border-radius:10px}
+.leg b{font-family:"Barlow Condensed",sans-serif;font-size:20px}
+.leg span{font-size:14px;color:var(--mut)}
+pre#msg{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;max-height:260px;overflow:auto;margin:10px 0 0}
+#copied{font-size:14px;color:var(--ok);font-weight:600}
+.note{font-size:13px;color:var(--mut);margin-top:22px}
+.how{margin-top:12px;border:1.5px solid var(--line);border-radius:10px;padding:10px 14px}
+.how summary{cursor:pointer;font-weight:600;min-height:28px}
+.how ol{margin:8px 0 4px;padding-left:22px}.how li{margin:4px 0}.how a{color:var(--red);font-weight:600}
+</style>
+<section>
+  <div class="fig"><canvas id="map" aria-label="Dot map of Singapore hydrants with the chosen stops numbered"></canvas><span class="legend" id="legend">All 20,000 hydrants shown as dots</span></div>
+  <div class="row">
+    <span>Links for:</span>
+    <div class="seg" role="group" aria-label="Where the links open"><button id="m-app" aria-pressed="true">Maps app (10 stops/link)</button><button id="m-web" aria-pressed="false">Phone browser (5)</button></div>
+  </div>
+  <h2>Route links</h2>
+  <div class="links" id="links"><p class="empty">Add hydrant numbers to make links.</p></div>
+  <h2>Message to send</h2>
+  <div class="row" style="margin-top:0"><button class="pri" id="copy">Copy message</button><a class="btn" id="wa" href="#">Open in WhatsApp</a><span id="copied" aria-live="polite"></span></div>
+  <pre id="msg">—</pre>
+  <h2>One map with all the pins</h2>
+  <p class="hint" style="margin-top:0">Download a file and import it into Google My Maps to get a single shareable map with every hydrant pinned and named, in stop order.</p>
+  <div class="row"><button class="pri" id="kml">Download for My Maps (.kml)</button><span id="kmlnote" class="hint" style="margin:0"></span></div>
+  <details class="how"><summary>How to make the map (about 1 minute, easiest on a computer)</summary>
+    <ol><li>Tap <b>Download for My Maps</b> above.</li>
+    <li>Go to <a href="https://www.google.com/maps/d/" target="_blank" rel="noopener">google.com/maps/d</a> and sign in to Google.</li>
+    <li>Click <b>Create a new map</b>, then <b>Import</b> under "Untitled layer", and choose the downloaded .kml file.</li>
+    <li>Give the map a name, e.g. the appliance and date.</li>
+    <li>Click <b>Share</b>, turn on "Anyone with this link can view", and send the link to the crew.</li></ol>
+  </details>
+  <p class="note">Data: a user-made Google My Maps of Singapore public hydrants ("Public HYD 01", first 20,000 hydrants, published May 2025). It is not an official SCDF or PUB dataset, so check against your own records. Some numbers appear twice in the source at different places; you'll be asked to pick.</p>
+</section>
+</main>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let H=[], byId=new Map(), order='as', mode='app', picks={};
+const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+async function load(){
+  const r=await fetch('hydrants.json');
+  const rd=r.body.getReader();let got=0,parts=[];
+  for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;$('#status').textContent='Loading hydrant data… '+(got/1e6).toFixed(1)+' MB'}
+  const blob=new Blob(parts);H=JSON.parse(await blob.text());
+  H.forEach((h,i)=>{if(!byId.has(h[0]))byId.set(h[0],[]);byId.get(h[0]).push(i)});
+  $('#status').textContent=H.length.toLocaleString()+' hydrants loaded';
+  $('#inp').value=store.get('hyd.input','');picks=store.get('hyd.picks',{});
+  order=store.get('hyd.order','as');mode=store.get('hyd.mode','app');syncSeg();update();
+}
+
+function parse(txt){
+  const out=[],seen=new Set(),re=/\b(DPH|GH|TPH)?\s*[-.]?\s*(\d{1,5})\b/gi;let m;
+  while((m=re.exec(txt))){
+    const n=String(parseInt(m[2],10));let pre=(m[1]||'').toUpperCase(),id;
+    if(pre)id=pre+' '+n;else{id=['DPH','GH','TPH'].map(p=>p+' '+n).find(x=>byId.has(x))||'DPH '+n}
+    if(seen.has(id))continue;seen.add(id);out.push(id);
+  }
+  return out;
+}
+const dist=(a,b)=>{const dx=(H[a][2]-H[b][2])*Math.cos(1.35*Math.PI/180),dy=H[a][1]-H[b][1];return Math.hypot(dx,dy)};
+
+function resolve(ids){
+  const st=ids.map(id=>({id,c:byId.get(id)||[]}));
+  const fixed=st.filter(s=>s.c.length===1).map(s=>s.c[0]);
+  let cy=1.35,cx=103.82;if(fixed.length){cy=fixed.reduce((a,i)=>a+H[i][1],0)/fixed.length;cx=fixed.reduce((a,i)=>a+H[i][2],0)/fixed.length}
+  for(const s of st){
+    if(s.c.length===1)s.p=s.c[0];
+    else if(s.c.length>1){const k=picks[s.id];s.p=s.c.includes(k)?k:s.c.slice().sort((a,b)=>Math.hypot(H[a][1]-cy,H[a][2]-cx)-Math.hypot(H[b][1]-cy,H[b][2]-cx))[0];s.auto=!s.c.includes(k)}
+  }
+  return st;
+}
+function optimise(pts){
+  if(pts.length<4)return pts;
+  const rest=pts.slice(1),route=[pts[0]];
+  while(rest.length){const last=route[route.length-1];let bi=0;rest.forEach((p,i)=>{if(dist(last,p)<dist(last,rest[bi]))bi=i});route.push(rest.splice(bi,1)[0])}
+  let better=true,g=0;
+  while(better&&g++<50){better=false;
+    for(let i=1;i<route.length-1;i++)for(let k=i+1;k<route.length;k++){
+      const a=route[i-1],b=route[i],c=route[k],d=route[k+1];
+      const before=dist(a,b)+(d!=null?dist(c,d):0),after=dist(a,c)+(d!=null?dist(b,d):0);
+      if(after<before-1e-12){route.splice(i,k-i+1,...route.slice(i,k+1).reverse());better=true}
+    }}
+  return route;
+}
+const ll=i=>H[i][1].toFixed(6)+','+H[i][2].toFixed(6);
+const pin=i=>'https://www.google.com/maps/search/?api=1&query='+ll(i);
+function legs(route){
+  const P=mode==='app'?10:5,out=[];
+  if(route.length===1)return [{url:pin(route[0]),from:0,to:0}];
+  for(let s=0;s<route.length-1;s+=P-1){
+    const seg=route.slice(s,s+P);
+    let u='https://www.google.com/maps/dir/?api=1&origin='+ll(seg[0])+'&destination='+ll(seg[seg.length-1])+'&travelmode=driving';
+    if(seg.length>2)u+='&waypoints='+seg.slice(1,-1).map(ll).join('%7C');
+    out.push({url:u,from:s,to:s+seg.length-1});
+  }
+  return out;
+}
+
+let route=[],st=[];
+function update(){
+  const txt=$('#inp').value;store.set('hyd.input',txt);
+  st=resolve(parse(txt));
+  const good=st.filter(s=>s.p!=null);
+  let pts=good.map(s=>s.p);if(order==='opt')pts=optimise(pts);
+  route=pts;
+  const pos=new Map(route.map((p,i)=>[p,i+1]));
+  const list=(order==='opt'?route.map(p=>good.find(s=>s.p===p)).concat(st.filter(s=>s.p==null)):st);
+  $('#stops').innerHTML=list.length?list.map(s=>{
+    if(s.p==null)return `<li class="bad"><span class="num">–</span><div><div class="hid">${esc(s.id)}</div><div class="warn">Not in the map data</div></div><span></span></li>`;
+    const h=H[s.p],w=[h[3],h[4]].filter(Boolean).join(', ');
+    const sel=s.c.length>1?`<div class="warn">${s.c.length} hydrants share this number${s.auto?' — picked the one nearest your other stops':''}</div><select data-id="${esc(s.id)}" aria-label="Which ${esc(s.id)}">${s.c.map(i=>`<option value="${i}"${i===s.p?' selected':''}>${esc([H[i][3],H[i][4]].filter(Boolean).join(', ')||ll(i))}</option>`).join('')}</select>`:'';
+    return `<li><span class="num">${pos.get(s.p)}</span><div><div class="hid">${esc(s.id)}</div><div class="where">${esc(w||'No location note')}</div>${sel}</div><a href="${pin(s.p)}" target="_blank" rel="noopener">Pin ↗</a></li>`;
+  }).join(''):'<li class="empty">No hydrant numbers yet.</li>';
+  const L=route.length?legs(route):[];
+  $('#links').innerHTML=L.length?L.map((l,i)=>`<div class="leg"><div><b>${L.length>1?'Part '+(i+1)+' of '+L.length:route.length>1?'Full route':'Location'}</b><br><span>${route.length>1?'Stops '+(l.from+1)+'–'+(l.to+1):esc(H[route[0]][0])}</span></div><a class="btn pri" href="${l.url}" target="_blank" rel="noopener">Open in Maps ↗</a></div>`).join(''):'<p class="empty">Add hydrant numbers to make links.</p>';
+  const bad=st.filter(s=>s.p==null).map(s=>s.id);
+  let msg='';
+  if(route.length){
+    msg='Hydrants ('+route.length+')\n';
+    L.forEach((l,i)=>{msg+=(route.length>1?(L.length>1?'Route part '+(i+1)+' (stops '+(l.from+1)+'–'+(l.to+1)+')':'Route')+': ':'Location: ')+l.url+'\n'});
+    msg+='\n'+route.map((p,i)=>{const h=H[p];return (i+1)+'. '+h[0]+' – '+([h[3],h[4]].filter(Boolean).join(', ')||'no location note')+'\n'+pin(p)}).join('\n');
+    if(bad.length)msg+='\n\nNot found: '+bad.join(', ');
+  }
+  $('#msg').textContent=msg||'—';
+  $('#wa').href=msg?'https://wa.me/?text='+encodeURIComponent(msg):'#';
+  $('#legend').textContent=route.length?route.length+' stop'+(route.length>1?'s':'')+' shown in route order':'All '+H.length.toLocaleString()+' hydrants shown as dots';
+  draw();
+}
+
+const cv=$('#map');
+function draw(){
+  const W=cv.clientWidth,Hh=cv.clientHeight,dpr=devicePixelRatio||1;if(!W||!H.length)return;
+  cv.width=W*dpr;cv.height=Hh*dpr;const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,Hh);
+  const cs=getComputedStyle(document.body),ink=cs.color;
+  let b=route.length?route.map(i=>[H[i][1],H[i][2]]):[[1.20,103.60],[1.48,104.05]];
+  let la0=Math.min(...b.map(p=>p[0])),la1=Math.max(...b.map(p=>p[0])),lo0=Math.min(...b.map(p=>p[1])),lo1=Math.max(...b.map(p=>p[1]));
+  const minSpan=route.length?0.006:0;let cla=(la0+la1)/2,clo=(lo0+lo1)/2,sla=Math.max(la1-la0,minSpan),slo=Math.max(lo1-lo0,minSpan);
+  const pad=36,k=Math.min((W-2*pad)/slo,(Hh-2*pad)/sla);
+  const X=lo=>W/2+(lo-clo)*k,Y=la=>Hh/2-(la-cla)*k;
+  g.fillStyle=ink;g.globalAlpha=route.length?.18:.28;
+  const r=route.length?Math.max(1.2,Math.min(3,k*0.00006)):1;
+  for(const h of H){const x=X(h[2]),y=Y(h[1]);if(x>-4&&x<W+4&&y>-4&&y<Hh+4)g.fillRect(x-r/2,y-r/2,r,r)}
+  g.globalAlpha=1;
+  if(!route.length)return;
+  g.strokeStyle='#c8201e';g.lineWidth=2.5;g.setLineDash([6,5]);g.beginPath();
+  route.forEach((p,i)=>{const x=X(H[p][2]),y=Y(H[p][1]);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();g.setLineDash([]);
+  g.font='700 13px "Barlow Condensed",sans-serif';g.textAlign='center';g.textBaseline='middle';
+  route.forEach((p,i)=>{const x=X(H[p][2]),y=Y(H[p][1]);g.beginPath();g.arc(x,y,11,0,7);g.fillStyle=i===0?'#ffc629':'#c8201e';g.fill();g.lineWidth=2;g.strokeStyle='#fff';g.stroke();g.fillStyle=i===0?'#17181a':'#fff';g.fillText(i+1,x,y+1)});
+}
+const ro=new ResizeObserver(draw);ro.observe(cv);
+const mq=matchMedia('(prefers-color-scheme: dark)');mq.addEventListener('change',draw);
+const mo=new MutationObserver(draw);mo.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+
+function syncSeg(){$('#o-as').setAttribute('aria-pressed',order==='as');$('#o-opt').setAttribute('aria-pressed',order==='opt');$('#m-app').setAttribute('aria-pressed',mode==='app');$('#m-web').setAttribute('aria-pressed',mode==='web')}
+let t;$('#inp').addEventListener('input',()=>{clearTimeout(t);t=setTimeout(update,200)});
+$('#o-as').onclick=()=>{order='as';store.set('hyd.order',order);syncSeg();update()};
+$('#o-opt').onclick=()=>{order='opt';store.set('hyd.order',order);syncSeg();update()};
+$('#m-app').onclick=()=>{mode='app';store.set('hyd.mode',mode);syncSeg();update()};
+$('#m-web').onclick=()=>{mode='web';store.set('hyd.mode',mode);syncSeg();update()};
+$('#clear').onclick=()=>{$('#inp').value='';update();$('#inp').focus()};
+$('#stops').addEventListener('change',e=>{const s=e.target.closest('select');if(!s)return;picks[s.dataset.id]=+s.value;store.set('hyd.picks',picks);update()});
+$('#wa').addEventListener('click',e=>{if($('#wa').getAttribute('href')==='#')e.preventDefault()});
+$('#copy').onclick=async()=>{const m=$('#msg').textContent;if(m==='—')return;try{await navigator.clipboard.writeText(m);$('#copied').textContent='Copied'}catch(e){const r=document.createRange();r.selectNodeContents($('#msg'));const s=getSelection();s.removeAllRanges();s.addRange(r);$('#copied').textContent='Selected — press copy'}setTimeout(()=>$('#copied').textContent='',2500)};
+const xe=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+const inFrame=(()=>{try{return window.self!==window.top}catch(e){return true}})();
+let dl=null;
+if(inFrame&&window.claude&&window.claude.use){window.claude.use('downloads').then(d=>{dl=d;if(!d)$('#kmlnote').textContent='Downloads only work on the website version of this tool.'}).catch(()=>{})}
+$('#kml').onclick=()=>{
+  if(!route.length){$('#kmlnote').textContent='Add hydrant numbers first.';return}
+  const d=new Date(),day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  const pm=route.map((p,i)=>{const h=H[p];return `<Placemark><name>${xe((i+1)+'. '+h[0])}</name><description>${xe([h[3],h[4]].filter(Boolean).join(', '))}</description><Point><coordinates>${h[2]},${h[1]},0</coordinates></Point></Placemark>`}).join('\n');
+  const kml=`<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Hydrants ${day}</name>\n${pm}\n</Document></kml>`;
+  if(inFrame){if(!dl){$('#kmlnote').textContent='Downloads only work on the website version of this tool.';return}
+    dl.save({filename:'hydrants-'+day+'.kml',data:kml}).then(()=>$('#kmlnote').textContent='Saved '+route.length+' hydrants.').catch(()=>$('#kmlnote').textContent='Download was not saved.');return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([kml],{type:'application/vnd.google-earth.kml+xml'}));a.download='hydrants-'+day+'.kml';document.body.appendChild(a);a.click();a.remove();
+  $('#kmlnote').textContent='Downloaded '+route.length+' hydrants.';
+};
+load().catch(e=>{$('#status').textContent='Could not load hydrant data'});
+}
+</script>
+</body>
+</html>
